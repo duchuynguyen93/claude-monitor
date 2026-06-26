@@ -1,0 +1,527 @@
+import AppKit
+import SwiftUI
+import Combine
+import ServiceManagement
+
+// MARK: - Models
+
+struct LimitInfo {
+    var percent: Double
+    var resetsAt: Date?
+}
+
+struct UsageInfo {
+    var fiveHour: LimitInfo
+    var sevenDay: LimitInfo
+    var sevenDaySonnet: LimitInfo?
+    var sevenDayOpus: LimitInfo?
+    var fetchedAt: Date
+}
+
+enum SessionState: String {
+    case busy, idle, shell, exited, unknown
+
+    var label: String {
+        switch self {
+        case .busy: return "Đang chạy"
+        case .idle: return "Chờ input"
+        case .shell: return "Trong shell"
+        case .exited: return "Đã thoát"
+        case .unknown: return "?"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .busy: return .green
+        case .idle: return .orange
+        case .shell: return .blue
+        case .exited: return .gray
+        case .unknown: return .gray
+        }
+    }
+}
+
+struct SessionInfo: Identifiable {
+    var id: Int { pid }
+    var pid: Int
+    var cwd: String
+    var state: SessionState
+    var statusUpdatedAt: Date?
+    var alive: Bool
+
+    var projectName: String { (cwd as NSString).lastPathComponent }
+    var idleSeconds: TimeInterval? {
+        guard let t = statusUpdatedAt else { return nil }
+        return Date().timeIntervalSince(t)
+    }
+}
+
+// MARK: - Settings (persisted in UserDefaults)
+
+enum Corner: Int, CaseIterable, Identifiable {
+    case topRight = 0, topLeft, bottomRight, bottomLeft
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .topRight: return "Phải trên"
+        case .topLeft: return "Trái trên"
+        case .bottomRight: return "Phải dưới"
+        case .bottomLeft: return "Trái dưới"
+        }
+    }
+}
+
+final class Settings: ObservableObject {
+    private let d = UserDefaults.standard
+
+    @Published var accent: Color { didSet { saveColor(accent, "accent"); apply?() } }
+    @Published var fontScale: Double { didSet { d.set(fontScale, forKey: "fontScale"); apply?() } }
+    @Published var opacity: Double { didSet { d.set(opacity, forKey: "opacity"); apply?() } }
+    @Published var corner: Corner { didSet { d.set(corner.rawValue, forKey: "corner"); apply?() } }
+    @Published var notifyEnabled: Bool { didSet { d.set(notifyEnabled, forKey: "notifyEnabled") } }
+    @Published var notifySound: Bool { didSet { d.set(notifySound, forKey: "notifySound") } }
+    @Published var alwaysOnTop: Bool { didSet { d.set(alwaysOnTop, forKey: "alwaysOnTop"); apply?() } }
+    @Published var launchAtLogin: Bool { didSet { setLaunchAtLogin(launchAtLogin) } }
+
+    var apply: (() -> Void)?
+
+    init() {
+        d.register(defaults: ["fontScale": 1.0, "opacity": 1.0, "corner": 0,
+                              "notifyEnabled": true, "notifySound": true, "alwaysOnTop": true,
+                              "accentR": 0.30, "accentG": 0.65, "accentB": 1.0])
+        fontScale = d.double(forKey: "fontScale")
+        opacity = d.double(forKey: "opacity")
+        corner = Corner(rawValue: d.integer(forKey: "corner")) ?? .topRight
+        notifyEnabled = d.bool(forKey: "notifyEnabled")
+        notifySound = d.bool(forKey: "notifySound")
+        alwaysOnTop = d.bool(forKey: "alwaysOnTop")
+        accent = Color(.sRGB, red: d.double(forKey: "accentR"),
+                       green: d.double(forKey: "accentG"), blue: d.double(forKey: "accentB"))
+        if #available(macOS 13.0, *) {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        } else {
+            launchAtLogin = false
+        }
+    }
+
+    private func saveColor(_ c: Color, _ key: String) {
+        let ns = NSColor(c).usingColorSpace(.sRGB) ?? .blue
+        d.set(Double(ns.redComponent), forKey: key + "R")
+        d.set(Double(ns.greenComponent), forKey: key + "G")
+        d.set(Double(ns.blueComponent), forKey: key + "B")
+    }
+
+    private func setLaunchAtLogin(_ on: Bool) {
+        guard #available(macOS 13.0, *) else { return }
+        do {
+            if on { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch { NSLog("launchAtLogin error: \(error)") }
+    }
+}
+
+// MARK: - Data source
+
+final class Store: ObservableObject {
+    @Published var usage: UsageInfo?
+    @Published var sessions: [SessionInfo] = []
+    @Published var lastError: String?
+
+    let settings: Settings
+    private var timer: Timer?
+    private let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+    private var prevStates: [Int: SessionState] = [:]
+    private var seeded = false
+
+    init(settings: Settings) { self.settings = settings }
+
+    func start() {
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        loadSessions()
+        fetchUsage()
+    }
+
+    private func accessToken() -> String? {
+        let p = Process()
+        p.launchPath = "/usr/bin/security"
+        p.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+        do { try p.run() } catch { return nil }
+        p.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let oauth = obj["claudeAiOauth"] as? [String: Any],
+              let tok = oauth["accessToken"] as? String else { return nil }
+        return tok
+    }
+
+    private func parseISO(_ s: Any?) -> Date? {
+        guard let s = s as? String else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)
+    }
+
+    private func fetchUsage() {
+        guard let tok = accessToken() else {
+            DispatchQueue.main.async { self.lastError = "Không đọc được token từ Keychain" }
+            return
+        }
+        var req = URLRequest(url: usageURL)
+        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.timeoutInterval = 15
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            if let err = err {
+                DispatchQueue.main.async { self.lastError = err.localizedDescription }; return
+            }
+            guard let http = resp as? HTTPURLResponse else { return }
+            if http.statusCode == 401 {
+                DispatchQueue.main.async { self.lastError = "Token hết hạn — mở Claude Code để refresh" }; return
+            }
+            guard let data = data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                DispatchQueue.main.async { self.lastError = "Phản hồi không hợp lệ (HTTP \(http.statusCode))" }; return
+            }
+            func limit(_ key: String) -> LimitInfo? {
+                guard let d = obj[key] as? [String: Any], let u = d["utilization"] as? Double else { return nil }
+                return LimitInfo(percent: u, resetsAt: self.parseISO(d["resets_at"]))
+            }
+            guard let five = limit("five_hour"), let seven = limit("seven_day") else {
+                DispatchQueue.main.async { self.lastError = "Thiếu field usage" }; return
+            }
+            let info = UsageInfo(fiveHour: five, sevenDay: seven,
+                                 sevenDaySonnet: limit("seven_day_sonnet"),
+                                 sevenDayOpus: limit("seven_day_opus"), fetchedAt: Date())
+            DispatchQueue.main.async { self.usage = info; self.lastError = nil }
+        }.resume()
+    }
+
+    private func loadSessions() {
+        let dir = (NSHomeDirectory() as NSString).appendingPathComponent(".claude/sessions")
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(atPath: dir) else { return }
+        var result: [SessionInfo] = []
+        for f in files where f.hasSuffix(".json") {
+            let path = (dir as NSString).appendingPathComponent(f)
+            guard let data = fm.contents(atPath: path),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let pid = obj["pid"] as? Int else { continue }
+            let cwd = obj["cwd"] as? String ?? "?"
+            let alive = kill(pid_t(pid), 0) == 0
+            var state = SessionState(rawValue: (obj["status"] as? String ?? "")) ?? .unknown
+            if !alive { state = .exited }
+            var updated: Date?
+            if let ms = obj["statusUpdatedAt"] as? Double { updated = Date(timeIntervalSince1970: ms / 1000) }
+            result.append(SessionInfo(pid: pid, cwd: cwd, state: state, statusUpdatedAt: updated, alive: alive))
+        }
+        let order: [SessionState: Int] = [.busy: 0, .shell: 1, .idle: 2, .unknown: 3, .exited: 4]
+        result.sort {
+            if $0.alive != $1.alive { return $0.alive && !$1.alive }
+            let a = order[$0.state] ?? 9, b = order[$1.state] ?? 9
+            if a != b { return a < b }
+            return ($0.statusUpdatedAt ?? .distantPast) > ($1.statusUpdatedAt ?? .distantPast)
+        }
+        detectDone(result)
+        DispatchQueue.main.async { self.sessions = result }
+    }
+
+    // Notify when a session finishes a job: busy/shell -> idle transition
+    private func detectDone(_ now: [SessionInfo]) {
+        defer {
+            prevStates = Dictionary(uniqueKeysWithValues: now.map { ($0.pid, $0.state) })
+            seeded = true
+        }
+        guard seeded, settings.notifyEnabled else { return }
+        for s in now where s.alive {
+            guard let prev = prevStates[s.pid] else { continue }
+            if (prev == .busy || prev == .shell) && s.state == .idle {
+                notify(title: "✅ Claude xong: \(s.projectName)",
+                       body: "Session pid \(s.pid) đã chạy xong, đang chờ bạn.")
+            }
+        }
+    }
+
+    private func notify(title: String, body: String) {
+        func esc(_ s: String) -> String { s.replacingOccurrences(of: "\"", with: "\\\"") }
+        var script = "display notification \"\(esc(body))\" with title \"\(esc(title))\""
+        if settings.notifySound { script += " sound name \"Glass\"" }
+        let p = Process()
+        p.launchPath = "/usr/bin/osascript"
+        p.arguments = ["-e", script]
+        try? p.run()
+    }
+}
+
+// MARK: - Helpers
+
+func fmtCountdown(_ date: Date?) -> String {
+    guard let date = date else { return "—" }
+    let s = max(0, date.timeIntervalSinceNow)
+    let h = Int(s) / 3600, m = (Int(s) % 3600) / 60
+    if h > 0 { return "\(h)h\(m)m" }
+    return "\(m)m"
+}
+
+func fmtAge(_ s: TimeInterval?) -> String {
+    guard let s = s else { return "" }
+    if s < 60 { return "\(Int(s))s" }
+    if s < 3600 { return "\(Int(s/60))m" }
+    return "\(Int(s/3600))h"
+}
+
+// MARK: - Views
+
+struct UsageBar: View {
+    var title: String
+    var pct: Double
+    var reset: Date?
+    var scale: Double
+
+    var barColor: Color {
+        if pct >= 90 { return .red }
+        if pct >= 70 { return .orange }
+        return .green
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title).font(.system(size: 11 * scale, weight: .semibold))
+                Spacer()
+                Text("\(Int(pct))%").font(.system(size: 11 * scale, weight: .bold).monospacedDigit())
+                    .foregroundColor(barColor)
+                Text("· reset \(fmtCountdown(reset))")
+                    .font(.system(size: 10 * scale)).foregroundColor(.secondary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4).fill(Color.gray.opacity(0.2))
+                    RoundedRectangle(cornerRadius: 4).fill(barColor)
+                        .frame(width: max(4, geo.size.width * pct / 100))
+                }
+            }.frame(height: 7 * scale)
+        }
+    }
+}
+
+struct SessionRow: View {
+    var s: SessionInfo
+    var scale: Double
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle().fill(s.state.color).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(s.projectName).font(.system(size: 11 * scale, weight: .medium)).lineLimit(1)
+                Text("pid \(s.pid) · \(s.state.label)\(s.state == .idle ? " " + fmtAge(s.idleSeconds) : "")")
+                    .font(.system(size: 9.5 * scale)).foregroundColor(.secondary).lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct ContentView: View {
+    @ObservedObject var store: Store
+    @ObservedObject var settings: Settings
+    var openSettings: () -> Void
+
+    var scale: Double { settings.fontScale }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Claude Monitor").font(.system(size: 13 * scale, weight: .bold))
+                    .foregroundColor(settings.accent)
+                Spacer()
+                Button(action: { store.refresh() }) {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 11 * scale))
+                }.buttonStyle(.plain).foregroundColor(.secondary)
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 11 * scale))
+                }.buttonStyle(.plain).foregroundColor(.secondary)
+            }
+
+            if let u = store.usage {
+                VStack(spacing: 8) {
+                    UsageBar(title: "Block 5h", pct: u.fiveHour.percent, reset: u.fiveHour.resetsAt, scale: scale)
+                    UsageBar(title: "Tuần (all)", pct: u.sevenDay.percent, reset: u.sevenDay.resetsAt, scale: scale)
+                    if let o = u.sevenDayOpus {
+                        UsageBar(title: "Tuần · Opus", pct: o.percent, reset: o.resetsAt, scale: scale)
+                    }
+                }
+            } else if let e = store.lastError {
+                Text(e).font(.system(size: 11 * scale)).foregroundColor(.red)
+            } else {
+                Text("Đang tải usage…").font(.system(size: 11 * scale)).foregroundColor(.secondary)
+            }
+
+            Divider()
+
+            HStack {
+                Text("Sessions").font(.system(size: 12 * scale, weight: .semibold))
+                Spacer()
+                Text("\(store.sessions.filter { $0.alive }.count) live")
+                    .font(.system(size: 10 * scale)).foregroundColor(.secondary)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(store.sessions) { SessionRow(s: $0, scale: scale) }
+                }
+            }.frame(maxHeight: 240)
+
+            HStack(spacing: 10) {
+                Legend(color: .green, t: "chạy"); Legend(color: .orange, t: "chờ")
+                Legend(color: .blue, t: "shell"); Legend(color: .gray, t: "thoát")
+            }.font(.system(size: 9 * scale)).foregroundColor(.secondary)
+        }
+        .padding(12)
+        .frame(width: 280 * max(0.9, scale))
+    }
+}
+
+struct Legend: View {
+    var color: Color; var t: String
+    var body: some View {
+        HStack(spacing: 3) { Circle().fill(color).frame(width: 6, height: 6); Text(t) }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var settings: Settings
+    var body: some View {
+        Form {
+            Section("Giao diện") {
+                ColorPicker("Màu nhấn", selection: $settings.accent)
+                VStack(alignment: .leading) {
+                    Text("Cỡ chữ: \(Int(settings.fontScale * 100))%")
+                    Slider(value: $settings.fontScale, in: 0.8...1.6, step: 0.1)
+                }
+                VStack(alignment: .leading) {
+                    Text("Độ trong suốt: \(Int(settings.opacity * 100))%")
+                    Slider(value: $settings.opacity, in: 0.4...1.0, step: 0.05)
+                }
+                Picker("Vị trí", selection: $settings.corner) {
+                    ForEach(Corner.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Luôn nổi trên cùng", isOn: $settings.alwaysOnTop)
+            }
+            Section("Thông báo") {
+                Toggle("Báo khi session chạy xong", isOn: $settings.notifyEnabled)
+                Toggle("Phát âm thanh", isOn: $settings.notifySound)
+            }
+            Section("Hệ thống") {
+                Toggle("Tự chạy khi đăng nhập máy", isOn: $settings.launchAtLogin)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 340, height: 420)
+    }
+}
+
+// MARK: - App / Window plumbing
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let settings = Settings()
+    lazy var store = Store(settings: settings)
+    var statusItem: NSStatusItem!
+    var panel: NSPanel!
+    var settingsWindow: NSWindow?
+    var cancellables = Set<AnyCancellable>()
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        settings.apply = { [weak self] in self?.applySettings() }
+        store.start()
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let b = statusItem.button {
+            b.title = "◔ —"
+            b.action = #selector(togglePanel)
+            b.target = self
+        }
+        store.$usage.combineLatest(store.$sessions)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] usage, sessions in
+                let live = sessions.filter { $0.alive }.count
+                let busy = sessions.filter { $0.state == .busy }.count
+                let pct = usage.map { Int($0.fiveHour.percent) }
+                let icon = busy > 0 ? "●" : "◔"
+                self?.statusItem.button?.title = "\(icon) \(pct.map { "\($0)%" } ?? "—") · \(live)"
+            }.store(in: &cancellables)
+
+        let content = ContentView(store: store, settings: settings,
+                                  openSettings: { [weak self] in self?.openSettings() })
+        let hosting = NSHostingView(rootView: content)
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 480),
+                        styleMask: [.titled, .closable, .nonactivatingPanel, .fullSizeContentView],
+                        backing: .buffered, defer: false)
+        p.titleVisibility = .hidden
+        p.titlebarAppearsTransparent = true
+        p.isMovableByWindowBackground = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.contentView = hosting
+        p.standardWindowButton(.zoomButton)?.isHidden = true
+        p.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        self.panel = p
+        applySettings()
+        p.orderFrontRegardless()
+    }
+
+    func applySettings() {
+        guard let panel = panel else { return }
+        panel.level = settings.alwaysOnTop ? .floating : .normal
+        panel.alphaValue = settings.opacity
+        DispatchQueue.main.async { self.positionPanel() }
+    }
+
+    func positionPanel() {
+        guard let screen = NSScreen.main, let panel = panel else { return }
+        let vf = screen.visibleFrame
+        var f = panel.frame
+        let m: CGFloat = 16
+        switch settings.corner {
+        case .topRight:    f.origin = CGPoint(x: vf.maxX - f.width - m, y: vf.maxY - f.height - m)
+        case .topLeft:     f.origin = CGPoint(x: vf.minX + m,           y: vf.maxY - f.height - m)
+        case .bottomRight: f.origin = CGPoint(x: vf.maxX - f.width - m, y: vf.minY + m)
+        case .bottomLeft:  f.origin = CGPoint(x: vf.minX + m,           y: vf.minY + m)
+        }
+        panel.setFrame(f, display: true)
+    }
+
+    @objc func togglePanel() {
+        if panel.isVisible { panel.orderOut(nil) }
+        else { positionPanel(); panel.orderFrontRegardless() }
+    }
+
+    func openSettings() {
+        if let w = settingsWindow { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 420),
+                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "Cài đặt — Claude Monitor"
+        w.contentView = NSHostingView(rootView: SettingsView(settings: settings))
+        w.center()
+        w.isReleasedWhenClosed = false
+        settingsWindow = w
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()
