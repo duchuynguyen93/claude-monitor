@@ -133,6 +133,8 @@ final class Store: ObservableObject {
     private var prevStates: [Int: SessionState] = [:]
     private var seeded = false
     private var tick = 0
+    private var backoffStep = 0
+    private var backoffUntil: Date?
 
     private var dirFD: Int32 = -1
     private var watcher: DispatchSourceFileSystemObject?
@@ -147,7 +149,7 @@ final class Store: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.loadSessions()
             self?.tick += 1
-            if (self?.tick ?? 0) % 15 == 0 { self?.fetchUsage() } // usage mỗi ~30s
+            if (self?.tick ?? 0) % 30 == 0 { self?.fetchUsage() } // usage mỗi ~60s
         }
         watchSessionsDir() // + react tức thì khi có FS event
     }
@@ -202,34 +204,52 @@ final class Store: ObservableObject {
         return f.date(from: s)
     }
 
+    // Báo lỗi nhẹ: KHÔNG xóa usage cũ, chỉ set lastError để hiện khi chưa có data
+    private func softError(_ msg: String) {
+        DispatchQueue.main.async { self.lastError = msg }
+    }
+
     private func fetchUsage() {
+        // Backoff: nếu đang bị rate-limit thì chờ tới hạn mới gọi lại
+        if let until = backoffUntil, Date() < until { return }
         guard let tok = accessToken() else {
-            DispatchQueue.main.async { self.lastError = "Không đọc được token từ Keychain" }
-            return
+            softError("Không đọc được token từ Keychain"); return
         }
         var req = URLRequest(url: usageURL)
         req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 15
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
             guard let self = self else { return }
-            if let err = err {
-                DispatchQueue.main.async { self.lastError = err.localizedDescription }; return
-            }
+            if let err = err { self.softError(err.localizedDescription); return }
             guard let http = resp as? HTTPURLResponse else { return }
-            if http.statusCode == 401 {
-                DispatchQueue.main.async { self.lastError = "Token hết hạn — mở Claude Code để refresh" }; return
+            switch http.statusCode {
+            case 200: break
+            case 401:
+                self.softError("Token hết hạn — mở Claude Code để refresh"); return
+            case 429:
+                // giãn nhịp tăng dần: 1, 2, 4… phút (tối đa 10)
+                self.backoffStep = min(self.backoffStep + 1, 5)
+                let mins = Double(1 << (self.backoffStep - 1))
+                self.backoffUntil = Date().addingTimeInterval(min(mins, 10) * 60)
+                self.softError("Bị giới hạn tần suất (429) — tự thử lại sau \(Int(min(mins,10)))′")
+                return
+            default:
+                self.softError("Lỗi máy chủ usage (HTTP \(http.statusCode))"); return
             }
+            // thành công → reset backoff
+            self.backoffStep = 0; self.backoffUntil = nil
             guard let data = data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                DispatchQueue.main.async { self.lastError = "Phản hồi không hợp lệ (HTTP \(http.statusCode))" }; return
+                self.softError("Phản hồi usage không hợp lệ"); return
             }
             func limit(_ key: String) -> LimitInfo? {
                 guard let d = obj[key] as? [String: Any], let u = d["utilization"] as? Double else { return nil }
                 return LimitInfo(percent: u, resetsAt: self.parseISO(d["resets_at"]))
             }
             guard let five = limit("five_hour"), let seven = limit("seven_day") else {
-                DispatchQueue.main.async { self.lastError = "Thiếu field usage" }; return
+                self.softError("Phản hồi usage thiếu field"); return
             }
             let info = UsageInfo(fiveHour: five, sevenDay: seven,
                                  sevenDaySonnet: limit("seven_day_sonnet"),

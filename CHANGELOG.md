@@ -3,6 +3,12 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.1.1] - 2026-06-26
+
+### Fixed
+- **Hiểu nhầm "Thiếu field usage"**: thực ra endpoint trả HTTP 429 (rate limit) nhưng code cũ cố parse rồi báo sai. Giờ xử lý đúng từng mã HTTP (401/429/5xx), giữ lại số usage cũ thay vì xóa trắng, và **tự backoff** tăng dần khi bị 429.
+- Giãn nhịp poll usage còn ~60s để tránh chạm rate limit.
+
 ## [2.1.0] - 2026-06-26
 
 ### Fixed
