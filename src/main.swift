@@ -132,14 +132,46 @@ final class Store: ObservableObject {
     private let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
     private var prevStates: [Int: SessionState] = [:]
     private var seeded = false
+    private var tick = 0
+
+    private var dirFD: Int32 = -1
+    private var watcher: DispatchSourceFileSystemObject?
+    private var debounce: DispatchWorkItem?
 
     init(settings: Settings) { self.settings = settings }
 
     func start() {
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            self?.refresh()
+        loadSessions()
+        fetchUsage()
+        // Session: poll nhanh 2s (đọc file local, rất nhẹ) để bắt mọi job > ~2s
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.loadSessions()
+            self?.tick += 1
+            if (self?.tick ?? 0) % 15 == 0 { self?.fetchUsage() } // usage mỗi ~30s
         }
+        watchSessionsDir() // + react tức thì khi có FS event
+    }
+
+    // Lắng nghe thư mục sessions: đổi trạng thái là react NGAY → bắt được cả job ngắn
+    private func watchSessionsDir() {
+        let dir = (NSHomeDirectory() as NSString).appendingPathComponent(".claude/sessions")
+        dirFD = open(dir, O_EVTONLY)
+        guard dirFD >= 0 else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: dirFD, eventMask: [.write, .extend, .attrib, .rename, .delete],
+            queue: DispatchQueue.global())
+        src.setEventHandler { [weak self] in
+            // debounce 150ms để gộp nhiều lần ghi liên tiếp
+            self?.debounce?.cancel()
+            let work = DispatchWorkItem { self?.loadSessions() }
+            self?.debounce = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.15, execute: work)
+        }
+        src.setCancelHandler { [weak self] in
+            if let fd = self?.dirFD, fd >= 0 { close(fd) }
+        }
+        watcher = src
+        src.resume()
     }
 
     func refresh() {
@@ -206,7 +238,13 @@ final class Store: ObservableObject {
         }.resume()
     }
 
+    private let scanQueue = DispatchQueue(label: "sessions.scan") // serialize quét + detectDone
+
     private func loadSessions() {
+        scanQueue.async { [weak self] in self?.scanSessions() }
+    }
+
+    private func scanSessions() {
         let dir = (NSHomeDirectory() as NSString).appendingPathComponent(".claude/sessions")
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(atPath: dir) else { return }

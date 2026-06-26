@@ -3,6 +3,12 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.1.0] - 2026-06-26
+
+### Fixed
+- **Thông báo bị bỏ lỡ với job ngắn**: trước đây poll 15s nên transition `busy → idle` nhanh bị lọt giữa 2 lần đọc. Giờ poll session mỗi **2s** + lắng nghe file-system (`DispatchSource` trên `~/.claude/sessions`) để react tức thì.
+- Serialize việc quét session qua serial queue, tránh race trên trạng thái trước đó.
+
 ## [2.0.0] - 2026-06-26
 
 ### Added
