@@ -45,6 +45,11 @@ Then drag **Claude Monitor** into Applications. Since the app is ad-hoc signed, 
 - Claude Code installed and logged in (the app reads its Keychain credential)
 - Xcode command line tools (`swiftc`)
 
+## Docs
+
+- 📖 [Hướng dẫn sử dụng chi tiết (GUIDE.md)](GUIDE.md) — cài đặt, tính năng, settings, xử lý sự cố.
+- 📝 [Changelog (CHANGELOG.md)](CHANGELOG.md) — lịch sử phiên bản.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

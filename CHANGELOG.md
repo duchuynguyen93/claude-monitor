@@ -1,0 +1,25 @@
+# Changelog
+
+Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
+Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
+
+## [2.0.0] - 2026-06-26
+
+### Added
+- **Settings panel**: tùy chỉnh màu nhấn, cỡ chữ, độ trong suốt, vị trí góc màn hình, bật/tắt always-on-top, âm thanh thông báo.
+- **Thông báo "chạy xong"**: phát hiện session chuyển `busy/shell → idle` và bắn macOS notification (kèm tên project + pid). Hoạt động với mọi terminal kể cả terminal tích hợp của PyCharm / VS Code.
+- **Launch at login**: tùy chọn tự khởi động cùng macOS (dùng `SMAppService`).
+- **Đóng gói phân phối**: `build.sh dmg` tạo `ClaudeMonitor.dmg`; có GitHub Release.
+- Lưu cấu hình qua `UserDefaults`.
+
+### Changed
+- Chu kỳ refresh giảm còn 15s để bắt trạng thái nhạy hơn.
+- Vị trí panel theo lựa chọn góc thay vì cố định góc phải trên.
+
+## [1.0.0] - 2026-06-26
+
+### Added
+- Menu-bar item hiển thị `% block 5h` + số session live.
+- Floating panel always-on-top, layout dọc, kéo thả được.
+- Usage chính xác từ `GET /api/oauth/usage` (token đọc từ Keychain): block 5h, tuần, Opus, kèm đếm ngược reset.
+- Danh sách session đọc từ `~/.claude/sessions/*.json` + check PID sống, trạng thái busy/idle/shell/exited.
