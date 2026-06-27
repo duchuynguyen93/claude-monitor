@@ -3,6 +3,14 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.2.0] - 2026-06-28
+
+### Added
+- **Bấm vào thông báo để mở terminal tương ứng**: chuyển sang `UNUserNotificationCenter`. Click thông báo → lần ngược cây tiến trình từ pid Claude ra app terminal host và đưa lên trước (Ghostty, Terminal, iTerm2, PyCharm/VS Code…).
+- Với **Terminal.app & iTerm2** còn nhảy đúng **tab** theo `tty` (AppleScript). Ghostty / terminal nhúng trong IDE chỉ focus app (không có API chọn tab).
+- `interruptionLevel = .timeSensitive` cho thông báo nổi bật hơn; vẫn fallback `osascript` nếu chưa được cấp quyền notification.
+
+
 ## [2.1.1] - 2026-06-26
 
 ### Fixed

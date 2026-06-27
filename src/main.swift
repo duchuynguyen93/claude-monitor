@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import ServiceManagement
+import UserNotifications
 
 // MARK: - Models
 
@@ -303,20 +304,154 @@ final class Store: ObservableObject {
         for s in now where s.alive {
             guard let prev = prevStates[s.pid] else { continue }
             if (prev == .busy || prev == .shell) && s.state == .idle {
-                notify(title: "✅ Claude xong: \(s.projectName)",
-                       body: "Session pid \(s.pid) đã chạy xong, đang chờ bạn.")
+                Notifier.shared.post(title: "✅ Claude xong: \(s.projectName)",
+                                     body: "Session pid \(s.pid) đã chạy xong — bấm để mở terminal.",
+                                     pid: s.pid, sound: settings.notifySound)
+            }
+        }
+    }
+}
+
+// MARK: - Notifications (clickable -> focus terminal)
+
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Notifier()
+    private let center = UNUserNotificationCenter.current()
+    private var authorized = false
+
+    func setup() {
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] ok, _ in
+            self?.authorized = ok
+        }
+    }
+
+    func post(title: String, body: String, pid: Int, sound: Bool) {
+        center.getNotificationSettings { [weak self] settings in
+            guard let self = self else { return }
+            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+                let c = UNMutableNotificationContent()
+                c.title = title
+                c.body = body
+                c.userInfo = ["pid": pid]
+                if sound { c.sound = .default }
+                if #available(macOS 12.0, *) { c.interruptionLevel = .timeSensitive }
+                let req = UNNotificationRequest(identifier: "claude-\(pid)-\(Int(Date().timeIntervalSince1970))",
+                                                content: c, trigger: nil)
+                self.center.add(req)
+            } else {
+                self.fallbackOsascript(title: title, body: body, sound: sound)
             }
         }
     }
 
-    private func notify(title: String, body: String) {
+    private func fallbackOsascript(title: String, body: String, sound: Bool) {
         func esc(_ s: String) -> String { s.replacingOccurrences(of: "\"", with: "\\\"") }
         var script = "display notification \"\(esc(body))\" with title \"\(esc(title))\""
-        if settings.notifySound { script += " sound name \"Glass\"" }
-        let p = Process()
-        p.launchPath = "/usr/bin/osascript"
-        p.arguments = ["-e", script]
+        if sound { script += " sound name \"Glass\"" }
+        let p = Process(); p.launchPath = "/usr/bin/osascript"; p.arguments = ["-e", script]
         try? p.run()
+    }
+
+    // Show banner even when app is foreground
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound])
+    }
+
+    // Click -> focus the terminal hosting this session
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if let pid = r.notification.request.content.userInfo["pid"] as? Int {
+            TerminalFocus.focus(claudePid: pid)
+        }
+        done()
+    }
+}
+
+// MARK: - Resolve & focus the host terminal of a Claude pid
+
+enum TerminalFocus {
+    private static func ps(_ args: [String]) -> String {
+        let p = Process(); p.launchPath = "/bin/ps"; p.arguments = args
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+        do { try p.run() } catch { return "" }
+        p.waitUntilExit()
+        let d = pipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    static func focus(claudePid pid: Int) {
+        let ttyShort = ps(["-o", "tty=", "-p", "\(pid)"])           // vd: ttys012
+        let ttyPath = ttyShort.isEmpty ? "" : "/dev/\(ttyShort)"
+
+        // Lần ngược parent tới khi gặp 1 process là app GUI (activationPolicy == .regular)
+        var cur = pid
+        var hostApp: NSRunningApplication?
+        for _ in 0..<20 {
+            let pstr = ps(["-o", "ppid=", "-p", "\(cur)"])
+            guard let ppid = Int(pstr), ppid > 1 else { break }
+            if let app = NSRunningApplication(processIdentifier: pid_t(ppid)),
+               app.activationPolicy == .regular {
+                hostApp = app; break
+            }
+            cur = ppid
+        }
+        guard let app = hostApp else { return }
+        DispatchQueue.main.async { app.activate(options: [.activateAllWindows]) }
+
+        let bid = app.bundleIdentifier ?? ""
+        guard !ttyPath.isEmpty else { return }
+        if bid == "com.apple.Terminal" {
+            runAppleScript(terminalScript(ttyPath))
+        } else if bid.contains("iTerm") {
+            runAppleScript(itermScript(ttyPath))
+        }
+        // Ghostty / IDE-embedded: chỉ activate app (không có API chọn tab)
+    }
+
+    private static func runAppleScript(_ s: String) {
+        let p = Process(); p.launchPath = "/usr/bin/osascript"; p.arguments = ["-e", s]
+        p.standardError = Pipe(); try? p.run()
+    }
+
+    private static func terminalScript(_ tty: String) -> String {
+        """
+        tell application "Terminal"
+          activate
+          repeat with w in windows
+            repeat with t in tabs of w
+              try
+                if tty of t is "\(tty)" then
+                  set selected of t to true
+                  set frontmost of w to true
+                end if
+              end try
+            end repeat
+          end repeat
+        end tell
+        """
+    }
+
+    private static func itermScript(_ tty: String) -> String {
+        """
+        tell application "iTerm2"
+          activate
+          repeat with w in windows
+            repeat with t in tabs of w
+              repeat with s in sessions of t
+                try
+                  if tty of s is "\(tty)" then
+                    select w
+                    tell t to select
+                    select s
+                  end if
+                end try
+              end repeat
+            end repeat
+          end repeat
+        end tell
+        """
     }
 }
 
@@ -500,6 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        Notifier.shared.setup()
         settings.apply = { [weak self] in self?.applySettings() }
         store.start()
 
