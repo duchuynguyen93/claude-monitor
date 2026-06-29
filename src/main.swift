@@ -524,17 +524,51 @@ struct UsageBar: View {
 struct SessionRow: View {
     var s: SessionInfo
     var scale: Double
+    var onTap: () -> Void
+    @State private var hovering = false
+
+    private var subtitle: String {
+        switch s.state {
+        case .idle: return "pid \(s.pid) · \(s.state.label) " + fmtAge(s.idleSeconds)
+        case .waiting: return "pid \(s.pid) · " + (s.waitingFor ?? s.state.label)
+        default: return "pid \(s.pid) · \(s.state.label)"
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(s.state.color).frame(width: 8, height: 8)
+        HStack(spacing: 8) {
+            ZStack {
+                Circle().fill(s.state.color.opacity(0.2)).frame(width: 16, height: 16)
+                Circle().fill(s.state.color).frame(width: 8, height: 8)
+                if s.state == .busy {
+                    Circle().stroke(s.state.color.opacity(0.5), lineWidth: 1.5)
+                        .frame(width: 16, height: 16)
+                }
+            }
             VStack(alignment: .leading, spacing: 1) {
-                Text(s.projectName).font(.system(size: 11 * scale, weight: .medium)).lineLimit(1)
-                Text("pid \(s.pid) · \(s.state.label)\(s.state == .idle ? " " + fmtAge(s.idleSeconds) : "")")
+                Text(s.projectName).font(.system(size: 11.5 * scale, weight: .medium)).lineLimit(1)
+                Text(subtitle)
                     .font(.system(size: 9.5 * scale)).foregroundColor(.secondary).lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 4)
+            if s.alive {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11 * scale))
+                    .foregroundColor(hovering ? s.state.color : .secondary.opacity(0.4))
+            }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(hovering && s.alive ? Color.primary.opacity(0.08) : .clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { if s.alive { onTap() } }
+        .onHover { h in
+            hovering = h
+            if h && s.alive { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .help(s.alive ? "Mở terminal của session này" : "Đã thoát")
     }
 }
 
@@ -575,18 +609,30 @@ struct ContentView: View {
 
             Divider()
 
-            HStack {
+            HStack(spacing: 6) {
                 Text("Sessions").font(.system(size: 12 * scale, weight: .semibold))
+                let waiting = store.sessions.filter { $0.state == .waiting }.count
+                if waiting > 0 {
+                    Text("\(waiting) cần xác nhận")
+                        .font(.system(size: 9 * scale, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Color(red: 0.7, green: 0.3, blue: 1.0)))
+                }
                 Spacer()
                 Text("\(store.sessions.filter { $0.alive }.count) live")
                     .font(.system(size: 10 * scale)).foregroundColor(.secondary)
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.sessions) { SessionRow(s: $0, scale: scale) }
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(store.sessions) { sess in
+                        SessionRow(s: sess, scale: scale) {
+                            TerminalFocus.focus(claudePid: sess.pid)
+                        }
+                    }
                 }
-            }.frame(maxHeight: 240)
+            }.frame(maxHeight: 250)
 
             HStack(spacing: 9) {
                 Legend(color: .green, t: "chạy"); Legend(color: .orange, t: "chờ")
@@ -594,6 +640,12 @@ struct ContentView: View {
                 Legend(color: Color(red: 0.7, green: 0.3, blue: 1.0), t: "xác nhận")
                 Legend(color: .gray, t: "thoát")
             }.font(.system(size: 9 * scale)).foregroundColor(.secondary)
+
+            HStack(spacing: 4) {
+                Image(systemName: "cursorarrow.rays").font(.system(size: 8.5 * scale))
+                Text("Bấm một session để mở terminal của nó")
+                    .font(.system(size: 8.5 * scale))
+            }.foregroundColor(.secondary.opacity(0.7))
         }
         .padding(12)
         .frame(width: 280 * max(0.9, scale))

@@ -3,6 +3,15 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.4.0] - 2026-06-29
+
+### Added
+- **Bấm vào session trong panel để mở terminal của nó** (Ghostty, Terminal.app, iTerm2, terminal trong IDE) — dùng chung cơ chế resolve cây tiến trình như khi bấm thông báo.
+
+### Changed
+- Polish UI danh sách session: hàng có hover highlight + con trỏ bàn tay, icon "mở" hiện khi rê chuột, chấm trạng thái có vòng nhấn, badge "N cần xác nhận", và dòng gợi ý "bấm session để mở terminal".
+
+
 ## [2.3.0] - 2026-06-29
 
 ### Added
