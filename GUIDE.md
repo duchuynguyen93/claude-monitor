@@ -1,6 +1,8 @@
 # Hướng dẫn sử dụng — Claude Monitor
 
-Tài liệu chi tiết cách cài, dùng và xử lý sự cố. (Tiếng Việt)
+Tài liệu chi tiết cách cài, dùng và xử lý sự cố. (Tiếng Việt — *the app UI itself is bilingual EN/VI*)
+
+> **Ngôn ngữ / Language:** App tự hiển thị tiếng Anh hoặc tiếng Việt **theo ngôn ngữ hệ thống**. Muốn ép cứng: mở ⚙️ **Settings → Ngôn ngữ / Language** rồi chọn *System / English / Tiếng Việt*. Đổi là cập nhật ngay, không cần khởi động lại.
 
 ---
 
@@ -49,7 +51,10 @@ Trạng thái session:
 - 🟢 **Đang chạy** — Claude đang xử lý prompt.
 - 🟠 **Chờ input** — đã xong, đang đợi bạn (kèm thời gian đứng im, vd `5m`).
 - 🔵 **Trong shell** — đang chạy lệnh shell.
+- 🟣 **Cần xác nhận** — agent dừng lại hỏi xác nhận (permission yes/no), đang **chặn chờ bạn duyệt**. Xếp lên đầu danh sách.
 - ⚪ **Đã thoát** — process đã đóng.
+
+> **Bấm vào một session** (đang sống) để **mở đúng terminal** đang chạy nó — Ghostty, Terminal.app, iTerm2, hay terminal trong IDE. Với Terminal.app/iTerm2 còn nhảy đúng tab.
 
 > Kéo panel bằng cách giữ chuột vào vùng trống của nó để di chuyển.
 
@@ -57,8 +62,11 @@ Trạng thái session:
 
 ## 3. Thông báo "chạy xong"
 
-Khi một session chuyển từ **Đang chạy/Shell → Chờ input**, app coi đó là "đã xong việc bạn giao" và bắn 1 thông báo macOS:
-> ✅ Claude xong: `<tên project>` — Session pid `<n>` đã chạy xong, đang chờ bạn.
+App bắn thông báo macOS trong **2 trường hợp**:
+- **Chạy xong** (`Đang chạy/Shell → Chờ input`): `✅ Claude xong: <project>`
+- **Cần xác nhận** (`→ Cần xác nhận`): `⏸️ Cần xác nhận: <project>` — agent đang chặn chờ bạn duyệt permission.
+
+**Bấm vào thông báo** → mở đúng terminal của session đó.
 
 Nhờ vậy bạn cứ duyệt web / làm việc khác, không cần dán mắt vào terminal. **Áp dụng cho mọi terminal** — Terminal, iTerm, tmux, và **terminal tích hợp trong PyCharm / VS Code** — vì app đọc từ `~/.claude/sessions/` mà mọi process Claude đều ghi vào.
 
@@ -72,6 +80,7 @@ Bật/tắt và âm thanh trong **Settings → Thông báo**.
 
 Mở bằng nút ⚙️ ở góc phải panel.
 
+- **Ngôn ngữ / Language** — *System / English / Tiếng Việt*. Mặc định theo hệ thống.
 - **Màu nhấn** — màu tiêu đề/điểm nhấn.
 - **Cỡ chữ** — 80%–160%.
 - **Độ trong suốt** — 40%–100% độ mờ của panel.

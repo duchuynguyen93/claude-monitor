@@ -3,6 +3,16 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.5.0] - 2026-06-29
+
+### Added
+- **Song ngữ Anh/Việt (i18n)**: toàn bộ UI + thông báo tự đổi theo ngôn ngữ hệ thống, hoặc chọn tay trong **Settings → Language** (System / English / Tiếng Việt). Đổi cập nhật tức thì.
+- Bilingual EN/VI throughout the app and notifications, following system language with a manual override.
+
+### Changed
+- Cập nhật README (English-first + mục tiếng Việt) và GUIDE cho khớp tính năng mới (click-to-open terminal, trạng thái "Cần xác nhận", ngôn ngữ).
+
+
 ## [2.4.0] - 2026-06-29
 
 ### Added

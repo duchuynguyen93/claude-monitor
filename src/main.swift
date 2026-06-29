@@ -4,6 +4,36 @@ import Combine
 import ServiceManagement
 import UserNotifications
 
+// MARK: - Localization (English / Vietnamese)
+
+enum Lang { case en, vi }
+
+enum LangPref: Int, CaseIterable, Identifiable {
+    case system = 0, english, vietnamese
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .system: return L("System", "Theo hệ thống")
+        case .english: return "English"
+        case .vietnamese: return "Tiếng Việt"
+        }
+    }
+    var resolved: Lang {
+        switch self {
+        case .english: return .en
+        case .vietnamese: return .vi
+        case .system:
+            let code = Locale.preferredLanguages.first ?? "en"
+            return code.hasPrefix("vi") ? .vi : .en
+        }
+    }
+}
+
+enum Loc { static var lang: Lang = .vi }
+
+/// Trả chuỗi theo ngôn ngữ hiện tại.
+func L(_ en: String, _ vi: String) -> String { Loc.lang == .vi ? vi : en }
+
 // MARK: - Models
 
 struct LimitInfo {
@@ -24,11 +54,21 @@ enum SessionState: String {
 
     var label: String {
         switch self {
-        case .busy: return "Đang chạy"
-        case .idle: return "Chờ input"
-        case .shell: return "Trong shell"
-        case .waiting: return "Cần xác nhận"
-        case .exited: return "Đã thoát"
+        case .busy: return L("Running", "Đang chạy")
+        case .idle: return L("Waiting input", "Chờ input")
+        case .shell: return L("In shell", "Trong shell")
+        case .waiting: return L("Needs confirm", "Cần xác nhận")
+        case .exited: return L("Exited", "Đã thoát")
+        case .unknown: return "?"
+        }
+    }
+    var legend: String {
+        switch self {
+        case .busy: return L("running", "chạy")
+        case .idle: return L("waiting", "chờ")
+        case .shell: return "shell"
+        case .waiting: return L("confirm", "xác nhận")
+        case .exited: return L("exited", "thoát")
         case .unknown: return "?"
         }
     }
@@ -67,10 +107,10 @@ enum Corner: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var label: String {
         switch self {
-        case .topRight: return "Phải trên"
-        case .topLeft: return "Trái trên"
-        case .bottomRight: return "Phải dưới"
-        case .bottomLeft: return "Trái dưới"
+        case .topRight: return L("Top right", "Phải trên")
+        case .topLeft: return L("Top left", "Trái trên")
+        case .bottomRight: return L("Bottom right", "Phải dưới")
+        case .bottomLeft: return L("Bottom left", "Trái dưới")
         }
     }
 }
@@ -86,13 +126,20 @@ final class Settings: ObservableObject {
     @Published var notifySound: Bool { didSet { d.set(notifySound, forKey: "notifySound") } }
     @Published var alwaysOnTop: Bool { didSet { d.set(alwaysOnTop, forKey: "alwaysOnTop"); apply?() } }
     @Published var launchAtLogin: Bool { didSet { setLaunchAtLogin(launchAtLogin) } }
+    @Published var language: LangPref {
+        didSet { d.set(language.rawValue, forKey: "language"); Loc.lang = language.resolved; apply?() }
+    }
 
     var apply: (() -> Void)?
 
     init() {
         d.register(defaults: ["fontScale": 1.0, "opacity": 1.0, "corner": 0,
                               "notifyEnabled": true, "notifySound": true, "alwaysOnTop": true,
+                              "language": 0,
                               "accentR": 0.30, "accentG": 0.65, "accentB": 1.0])
+        let lp = LangPref(rawValue: d.integer(forKey: "language")) ?? .system
+        language = lp
+        Loc.lang = lp.resolved
         fontScale = d.double(forKey: "fontScale")
         opacity = d.double(forKey: "opacity")
         corner = Corner(rawValue: d.integer(forKey: "corner")) ?? .topRight
@@ -217,7 +264,7 @@ final class Store: ObservableObject {
         // Backoff: nếu đang bị rate-limit thì chờ tới hạn mới gọi lại
         if let until = backoffUntil, Date() < until { return }
         guard let tok = accessToken() else {
-            softError("Không đọc được token từ Keychain"); return
+            softError(L("Can't read token from Keychain", "Không đọc được token từ Keychain")); return
         }
         var req = URLRequest(url: usageURL)
         req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
@@ -231,29 +278,31 @@ final class Store: ObservableObject {
             switch http.statusCode {
             case 200: break
             case 401:
-                self.softError("Token hết hạn — mở Claude Code để refresh"); return
+                self.softError(L("Token expired — open Claude Code to refresh", "Token hết hạn — mở Claude Code để refresh")); return
             case 429:
                 // giãn nhịp tăng dần: 1, 2, 4… phút (tối đa 10)
                 self.backoffStep = min(self.backoffStep + 1, 5)
                 let mins = Double(1 << (self.backoffStep - 1))
                 self.backoffUntil = Date().addingTimeInterval(min(mins, 10) * 60)
-                self.softError("Bị giới hạn tần suất (429) — tự thử lại sau \(Int(min(mins,10)))′")
+                self.softError(L("Rate limited (429) — retrying in \(Int(min(mins,10)))′",
+                                 "Bị giới hạn tần suất (429) — tự thử lại sau \(Int(min(mins,10)))′"))
                 return
             default:
-                self.softError("Lỗi máy chủ usage (HTTP \(http.statusCode))"); return
+                self.softError(L("Usage server error (HTTP \(http.statusCode))",
+                                 "Lỗi máy chủ usage (HTTP \(http.statusCode))")); return
             }
             // thành công → reset backoff
             self.backoffStep = 0; self.backoffUntil = nil
             guard let data = data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                self.softError("Phản hồi usage không hợp lệ"); return
+                self.softError(L("Invalid usage response", "Phản hồi usage không hợp lệ")); return
             }
             func limit(_ key: String) -> LimitInfo? {
                 guard let d = obj[key] as? [String: Any], let u = d["utilization"] as? Double else { return nil }
                 return LimitInfo(percent: u, resetsAt: self.parseISO(d["resets_at"]))
             }
             guard let five = limit("five_hour"), let seven = limit("seven_day") else {
-                self.softError("Phản hồi usage thiếu field"); return
+                self.softError(L("Usage response missing fields", "Phản hồi usage thiếu field")); return
             }
             let info = UsageInfo(fiveHour: five, sevenDay: seven,
                                  sevenDaySonnet: limit("seven_day_sonnet"),
@@ -311,16 +360,20 @@ final class Store: ObservableObject {
             guard let prev = prevStates[s.pid] else { continue }
             // Agent dừng hỏi xác nhận (yes/no, permission) -> chặn, cần chú ý ngay
             if prev != .waiting && s.state == .waiting {
-                let what = s.waitingFor ?? "xác nhận"
-                Notifier.shared.post(title: "⏸️ Cần xác nhận: \(s.projectName)",
-                                     body: "Claude đang chờ bạn (\(what)) — bấm để mở terminal.",
-                                     pid: s.pid, sound: settings.notifySound)
+                let what = s.waitingFor ?? L("confirmation", "xác nhận")
+                Notifier.shared.post(
+                    title: L("⏸️ Needs confirmation: \(s.projectName)", "⏸️ Cần xác nhận: \(s.projectName)"),
+                    body: L("Claude is waiting for you (\(what)) — click to open terminal.",
+                            "Claude đang chờ bạn (\(what)) — bấm để mở terminal."),
+                    pid: s.pid, sound: settings.notifySound)
             }
             // Chạy xong, quay về chờ input
             else if (prev == .busy || prev == .shell) && s.state == .idle {
-                Notifier.shared.post(title: "✅ Claude xong: \(s.projectName)",
-                                     body: "Session pid \(s.pid) đã chạy xong — bấm để mở terminal.",
-                                     pid: s.pid, sound: settings.notifySound)
+                Notifier.shared.post(
+                    title: L("✅ Claude done: \(s.projectName)", "✅ Claude xong: \(s.projectName)"),
+                    body: L("Session pid \(s.pid) finished — click to open terminal.",
+                            "Session pid \(s.pid) đã chạy xong — bấm để mở terminal."),
+                    pid: s.pid, sound: settings.notifySound)
             }
         }
     }
@@ -507,7 +560,7 @@ struct UsageBar: View {
                 Spacer()
                 Text("\(Int(pct))%").font(.system(size: 11 * scale, weight: .bold).monospacedDigit())
                     .foregroundColor(barColor)
-                Text("· reset \(fmtCountdown(reset))")
+                Text(L("· resets \(fmtCountdown(reset))", "· reset \(fmtCountdown(reset))"))
                     .font(.system(size: 10 * scale)).foregroundColor(.secondary)
             }
             GeometryReader { geo in
@@ -568,7 +621,8 @@ struct SessionRow: View {
             hovering = h
             if h && s.alive { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help(s.alive ? "Mở terminal của session này" : "Đã thoát")
+        .help(s.alive ? L("Open this session's terminal", "Mở terminal của session này")
+                      : L("Exited", "Đã thoát"))
     }
 }
 
@@ -595,16 +649,16 @@ struct ContentView: View {
 
             if let u = store.usage {
                 VStack(spacing: 8) {
-                    UsageBar(title: "Block 5h", pct: u.fiveHour.percent, reset: u.fiveHour.resetsAt, scale: scale)
-                    UsageBar(title: "Tuần (all)", pct: u.sevenDay.percent, reset: u.sevenDay.resetsAt, scale: scale)
+                    UsageBar(title: L("5h block", "Block 5h"), pct: u.fiveHour.percent, reset: u.fiveHour.resetsAt, scale: scale)
+                    UsageBar(title: L("Weekly (all)", "Tuần (all)"), pct: u.sevenDay.percent, reset: u.sevenDay.resetsAt, scale: scale)
                     if let o = u.sevenDayOpus {
-                        UsageBar(title: "Tuần · Opus", pct: o.percent, reset: o.resetsAt, scale: scale)
+                        UsageBar(title: L("Weekly · Opus", "Tuần · Opus"), pct: o.percent, reset: o.resetsAt, scale: scale)
                     }
                 }
             } else if let e = store.lastError {
                 Text(e).font(.system(size: 11 * scale)).foregroundColor(.red)
             } else {
-                Text("Đang tải usage…").font(.system(size: 11 * scale)).foregroundColor(.secondary)
+                Text(L("Loading usage…", "Đang tải usage…")).font(.system(size: 11 * scale)).foregroundColor(.secondary)
             }
 
             Divider()
@@ -613,14 +667,15 @@ struct ContentView: View {
                 Text("Sessions").font(.system(size: 12 * scale, weight: .semibold))
                 let waiting = store.sessions.filter { $0.state == .waiting }.count
                 if waiting > 0 {
-                    Text("\(waiting) cần xác nhận")
+                    Text(L("\(waiting) need confirm", "\(waiting) cần xác nhận"))
                         .font(.system(size: 9 * scale, weight: .semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Capsule().fill(Color(red: 0.7, green: 0.3, blue: 1.0)))
                 }
                 Spacer()
-                Text("\(store.sessions.filter { $0.alive }.count) live")
+                Text(L("\(store.sessions.filter { $0.alive }.count) live",
+                       "\(store.sessions.filter { $0.alive }.count) live"))
                     .font(.system(size: 10 * scale)).foregroundColor(.secondary)
             }
 
@@ -635,15 +690,16 @@ struct ContentView: View {
             }.frame(maxHeight: 250)
 
             HStack(spacing: 9) {
-                Legend(color: .green, t: "chạy"); Legend(color: .orange, t: "chờ")
-                Legend(color: .blue, t: "shell")
-                Legend(color: Color(red: 0.7, green: 0.3, blue: 1.0), t: "xác nhận")
-                Legend(color: .gray, t: "thoát")
+                Legend(color: SessionState.busy.color, t: SessionState.busy.legend)
+                Legend(color: SessionState.idle.color, t: SessionState.idle.legend)
+                Legend(color: SessionState.shell.color, t: SessionState.shell.legend)
+                Legend(color: SessionState.waiting.color, t: SessionState.waiting.legend)
+                Legend(color: SessionState.exited.color, t: SessionState.exited.legend)
             }.font(.system(size: 9 * scale)).foregroundColor(.secondary)
 
             HStack(spacing: 4) {
                 Image(systemName: "cursorarrow.rays").font(.system(size: 8.5 * scale))
-                Text("Bấm một session để mở terminal của nó")
+                Text(L("Click a session to open its terminal", "Bấm một session để mở terminal của nó"))
                     .font(.system(size: 8.5 * scale))
             }.foregroundColor(.secondary.opacity(0.7))
         }
@@ -663,31 +719,35 @@ struct SettingsView: View {
     @ObservedObject var settings: Settings
     var body: some View {
         Form {
-            Section("Giao diện") {
-                ColorPicker("Màu nhấn", selection: $settings.accent)
+            Section(L("Appearance", "Giao diện")) {
+                Picker(L("Language", "Ngôn ngữ"), selection: $settings.language) {
+                    ForEach(LangPref.allCases) { Text($0.label).tag($0) }
+                }
+                ColorPicker(L("Accent color", "Màu nhấn"), selection: $settings.accent)
                 VStack(alignment: .leading) {
-                    Text("Cỡ chữ: \(Int(settings.fontScale * 100))%")
+                    Text(L("Font size: \(Int(settings.fontScale * 100))%", "Cỡ chữ: \(Int(settings.fontScale * 100))%"))
                     Slider(value: $settings.fontScale, in: 0.8...1.6, step: 0.1)
                 }
                 VStack(alignment: .leading) {
-                    Text("Độ trong suốt: \(Int(settings.opacity * 100))%")
+                    Text(L("Opacity: \(Int(settings.opacity * 100))%", "Độ trong suốt: \(Int(settings.opacity * 100))%"))
                     Slider(value: $settings.opacity, in: 0.4...1.0, step: 0.05)
                 }
-                Picker("Vị trí", selection: $settings.corner) {
+                Picker(L("Position", "Vị trí"), selection: $settings.corner) {
                     ForEach(Corner.allCases) { Text($0.label).tag($0) }
                 }
-                Toggle("Luôn nổi trên cùng", isOn: $settings.alwaysOnTop)
+                Toggle(L("Always on top", "Luôn nổi trên cùng"), isOn: $settings.alwaysOnTop)
             }
-            Section("Thông báo") {
-                Toggle("Báo khi session chạy xong", isOn: $settings.notifyEnabled)
-                Toggle("Phát âm thanh", isOn: $settings.notifySound)
+            Section(L("Notifications", "Thông báo")) {
+                Toggle(L("Notify when a session finishes/needs confirm", "Báo khi session chạy xong / cần xác nhận"),
+                       isOn: $settings.notifyEnabled)
+                Toggle(L("Play sound", "Phát âm thanh"), isOn: $settings.notifySound)
             }
-            Section("Hệ thống") {
-                Toggle("Tự chạy khi đăng nhập máy", isOn: $settings.launchAtLogin)
+            Section(L("System", "Hệ thống")) {
+                Toggle(L("Launch at login", "Tự chạy khi đăng nhập máy"), isOn: $settings.launchAtLogin)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 340, height: 420)
+        .frame(width: 360, height: 470)
     }
 }
 
@@ -775,7 +835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let w = settingsWindow { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 420),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "Cài đặt — Claude Monitor"
+        w.title = L("Settings — Claude Monitor", "Cài đặt — Claude Monitor")
         w.contentView = NSHostingView(rootView: SettingsView(settings: settings))
         w.center()
         w.isReleasedWhenClosed = false
