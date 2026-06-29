@@ -3,6 +3,14 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.3.0] - 2026-06-29
+
+### Added
+- **Thông báo khi agent dừng hỏi xác nhận** (permission prompt yes/no): bắt status `waiting` (field `waitingFor`) mà trước đây bị bỏ qua vì không phải transition `busy→idle`. Giờ báo "⏸️ Cần xác nhận: <project>".
+- Trạng thái mới **Cần xác nhận** (màu tím) trong danh sách session, xếp lên đầu vì cần chú ý ngay.
+- Menu bar hiện **⏸N** khi có N session đang chờ duyệt.
+
+
 ## [2.2.0] - 2026-06-28
 
 ### Added

@@ -20,13 +20,14 @@ struct UsageInfo {
 }
 
 enum SessionState: String {
-    case busy, idle, shell, exited, unknown
+    case busy, idle, shell, waiting, exited, unknown
 
     var label: String {
         switch self {
         case .busy: return "Đang chạy"
         case .idle: return "Chờ input"
         case .shell: return "Trong shell"
+        case .waiting: return "Cần xác nhận"
         case .exited: return "Đã thoát"
         case .unknown: return "?"
         }
@@ -36,6 +37,7 @@ enum SessionState: String {
         case .busy: return .green
         case .idle: return .orange
         case .shell: return .blue
+        case .waiting: return Color(red: 0.7, green: 0.3, blue: 1.0) // tím — cần chú ý
         case .exited: return .gray
         case .unknown: return .gray
         }
@@ -49,6 +51,7 @@ struct SessionInfo: Identifiable {
     var state: SessionState
     var statusUpdatedAt: Date?
     var alive: Bool
+    var waitingFor: String?
 
     var projectName: String { (cwd as NSString).lastPathComponent }
     var idleSeconds: TimeInterval? {
@@ -281,9 +284,12 @@ final class Store: ObservableObject {
             if !alive { state = .exited }
             var updated: Date?
             if let ms = obj["statusUpdatedAt"] as? Double { updated = Date(timeIntervalSince1970: ms / 1000) }
-            result.append(SessionInfo(pid: pid, cwd: cwd, state: state, statusUpdatedAt: updated, alive: alive))
+            let waitingFor = obj["waitingFor"] as? String
+            result.append(SessionInfo(pid: pid, cwd: cwd, state: state, statusUpdatedAt: updated,
+                                      alive: alive, waitingFor: waitingFor))
         }
-        let order: [SessionState: Int] = [.busy: 0, .shell: 1, .idle: 2, .unknown: 3, .exited: 4]
+        // waiting (cần chú ý) lên đầu, rồi busy/shell, idle, còn lại
+        let order: [SessionState: Int] = [.waiting: 0, .busy: 1, .shell: 2, .idle: 3, .unknown: 4, .exited: 5]
         result.sort {
             if $0.alive != $1.alive { return $0.alive && !$1.alive }
             let a = order[$0.state] ?? 9, b = order[$1.state] ?? 9
@@ -303,7 +309,15 @@ final class Store: ObservableObject {
         guard seeded, settings.notifyEnabled else { return }
         for s in now where s.alive {
             guard let prev = prevStates[s.pid] else { continue }
-            if (prev == .busy || prev == .shell) && s.state == .idle {
+            // Agent dừng hỏi xác nhận (yes/no, permission) -> chặn, cần chú ý ngay
+            if prev != .waiting && s.state == .waiting {
+                let what = s.waitingFor ?? "xác nhận"
+                Notifier.shared.post(title: "⏸️ Cần xác nhận: \(s.projectName)",
+                                     body: "Claude đang chờ bạn (\(what)) — bấm để mở terminal.",
+                                     pid: s.pid, sound: settings.notifySound)
+            }
+            // Chạy xong, quay về chờ input
+            else if (prev == .busy || prev == .shell) && s.state == .idle {
                 Notifier.shared.post(title: "✅ Claude xong: \(s.projectName)",
                                      body: "Session pid \(s.pid) đã chạy xong — bấm để mở terminal.",
                                      pid: s.pid, sound: settings.notifySound)
@@ -574,9 +588,11 @@ struct ContentView: View {
                 }
             }.frame(maxHeight: 240)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
                 Legend(color: .green, t: "chạy"); Legend(color: .orange, t: "chờ")
-                Legend(color: .blue, t: "shell"); Legend(color: .gray, t: "thoát")
+                Legend(color: .blue, t: "shell")
+                Legend(color: Color(red: 0.7, green: 0.3, blue: 1.0), t: "xác nhận")
+                Legend(color: .gray, t: "thoát")
             }.font(.system(size: 9 * scale)).foregroundColor(.secondary)
         }
         .padding(12)
@@ -650,8 +666,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] usage, sessions in
                 let live = sessions.filter { $0.alive }.count
                 let busy = sessions.filter { $0.state == .busy }.count
+                let waiting = sessions.filter { $0.state == .waiting }.count
                 let pct = usage.map { Int($0.fiveHour.percent) }
-                let icon = busy > 0 ? "●" : "◔"
+                // ⏸ khi có session cần xác nhận, ● khi đang chạy, ◔ khi rảnh
+                let icon = waiting > 0 ? "⏸\(waiting)" : (busy > 0 ? "●" : "◔")
                 self?.statusItem.button?.title = "\(icon) \(pct.map { "\($0)%" } ?? "—") · \(live)"
             }.store(in: &cancellables)
 
