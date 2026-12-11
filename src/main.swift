@@ -413,10 +413,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func fallbackOsascript(title: String, body: String, sound: Bool) {
-        func esc(_ s: String) -> String { s.replacingOccurrences(of: "\"", with: "\\\"") }
-        var script = "display notification \"\(esc(body))\" with title \"\(esc(title))\""
-        if sound { script += " sound name \"Glass\"" }
-        let p = Process(); p.launchPath = "/usr/bin/osascript"; p.arguments = ["-e", script]
+        // Không bao giờ ghép dữ liệu vào mã AppleScript: script là hằng số, giá trị đi qua argv.
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", "on run argv",
+                       "-e", "display notification (item 1 of argv) with title (item 2 of argv)" + (sound ? " sound name \"Glass\"" : ""),
+                       "-e", "end run",
+                       body, title]
         try? p.run()
     }
 
@@ -470,26 +472,28 @@ enum TerminalFocus {
         let bid = app.bundleIdentifier ?? ""
         guard !ttyPath.isEmpty else { return }
         if bid == "com.apple.Terminal" {
-            runAppleScript(terminalScript(ttyPath))
+            runAppleScript(terminalScript(), arg: ttyPath)
         } else if bid.contains("iTerm") {
-            runAppleScript(itermScript(ttyPath))
+            runAppleScript(itermScript(), arg: ttyPath)
         }
         // Ghostty / IDE-embedded: chỉ activate app (không có API chọn tab)
     }
 
-    private static func runAppleScript(_ s: String) {
-        let p = Process(); p.launchPath = "/usr/bin/osascript"; p.arguments = ["-e", s]
+    // Script là hằng số; giá trị (tty) truyền qua argv, không ghép vào mã.
+    private static func runAppleScript(_ s: String, arg: String) {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", "on run argv"] + s.split(separator: "\n", omittingEmptySubsequences: false).flatMap { ["-e", String($0)] } + ["-e", "end run", arg]
         p.standardError = Pipe(); try? p.run()
     }
 
-    private static func terminalScript(_ tty: String) -> String {
+    private static func terminalScript() -> String {
         """
         tell application "Terminal"
           activate
           repeat with w in windows
             repeat with t in tabs of w
               try
-                if tty of t is "\(tty)" then
+                if tty of t is (item 1 of argv) then
                   set selected of t to true
                   set frontmost of w to true
                 end if
@@ -500,7 +504,7 @@ enum TerminalFocus {
         """
     }
 
-    private static func itermScript(_ tty: String) -> String {
+    private static func itermScript() -> String {
         """
         tell application "iTerm2"
           activate
@@ -508,7 +512,7 @@ enum TerminalFocus {
             repeat with t in tabs of w
               repeat with s in sessions of t
                 try
-                  if tty of s is "\(tty)" then
+                  if tty of s is (item 1 of argv) then
                     select w
                     tell t to select
                     select s

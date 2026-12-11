@@ -110,7 +110,7 @@ Không có dữ liệu nào rời máy bạn, ngoài chính request tới endpoi
 Access token có thời hạn và do Claude Code làm mới khi đang chạy. Mở Claude Code trong terminal một lần để token được refresh; app sẽ tự đọc lại.
 
 **"Không đọc được token từ Keychain"**
-Bạn chưa đăng nhập Claude Code, hoặc Keychain chặn truy cập. Đăng nhập Claude Code (`claude`) rồi thử lại. Lần đầu macOS có thể hỏi quyền truy cập Keychain — chọn **Always Allow**.
+Bạn chưa đăng nhập Claude Code, hoặc Keychain chặn truy cập. Đăng nhập Claude Code (`claude`) rồi thử lại. Lần đầu macOS có thể hỏi quyền truy cập Keychain — chọn **Allow** (chỉ lần này). Không chọn *Always Allow*: yêu cầu đó là của `/usr/bin/security`, nên "Always Allow" sẽ cho mọi tiến trình cục bộ đọc được credential Claude mà không bị hỏi lại.
 
 **Không thấy session nào**
 Đảm bảo có ít nhất một phiên `claude` đang mở. Kiểm tra `ls ~/.claude/sessions/`.
