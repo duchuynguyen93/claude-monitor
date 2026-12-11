@@ -418,7 +418,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         p.arguments = ["-e", "on run argv",
                        "-e", "display notification (item 1 of argv) with title (item 2 of argv)" + (sound ? " sound name \"Glass\"" : ""),
                        "-e", "end run",
-                       body, title]
+                       "--", body, title]   // "--": nội dung bắt đầu bằng "-" không bị osascript hiểu là cờ
         try? p.run()
     }
 
@@ -482,7 +482,7 @@ enum TerminalFocus {
     // Script là hằng số; giá trị (tty) truyền qua argv, không ghép vào mã.
     private static func runAppleScript(_ s: String, arg: String) {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", "on run argv"] + s.split(separator: "\n", omittingEmptySubsequences: false).flatMap { ["-e", String($0)] } + ["-e", "end run", arg]
+        p.arguments = ["-e", "on run argv"] + s.split(separator: "\n", omittingEmptySubsequences: false).flatMap { ["-e", String($0)] } + ["-e", "end run", "--", arg]
         p.standardError = Pipe(); try? p.run()
     }
 
