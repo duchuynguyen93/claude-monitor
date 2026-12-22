@@ -31,8 +31,9 @@ Yêu cầu: macOS 14+, Xcode Command Line Tools (`xcode-select --install`).
 ## 2. Giao diện
 
 ### Menu bar
-Trên thanh menu hiện dạng `● 22% · 8`:
-- **Ký hiệu**: `●` (đặc) = có session đang chạy job · `◔` = không có gì chạy.
+Trên thanh menu hiện icon vòng tròn kèm `22% · 8`:
+- **Icon**: vòng tròn đầy dần theo % block 5h; ở giữa: chấm rỗng = rảnh, chấm đặc = có session đang chạy, hai vạch = cần xác nhận.
+- **Chuột phải** vào icon: Ẩn/Hiện panel, Làm mới, Cài đặt, Thoát.
 - **22%** = mức dùng của block 5h hiện tại.
 - **8** = số session Claude còn sống.
 - **Click** vào để bật/tắt floating panel.
@@ -42,7 +43,7 @@ Trên thanh menu hiện dạng `● 22% · 8`:
 |------|---------|
 | **Block 5h** | % dùng trong cửa sổ 5 giờ + đếm ngược tới lúc reset |
 | **Tuần (all)** | % dùng trong tuần |
-| **Tuần · Opus** | % riêng cho Opus (nếu có) |
+| **Tuần · <model>** | % tuần riêng cho một model, vd Fable (nếu có) |
 | **Sessions** | Mỗi dòng = 1 process Claude: tên project, pid, trạng thái |
 
 Màu thanh: 🟢 < 70% · 🟠 70–90% · 🔴 ≥ 90%.
@@ -97,7 +98,7 @@ Mọi cấu hình lưu tự động, giữ nguyên sau khi khởi động lại.
 
 | Dữ liệu | Nguồn |
 |---------|-------|
-| Usage % (5h / tuần / Opus) | `GET https://api.anthropic.com/api/oauth/usage`, dùng OAuth token đọc từ Keychain `Claude Code-credentials` |
+| Usage % (5h / tuần / tuần theo model) | `GET https://api.anthropic.com/api/oauth/usage`, dùng OAuth token đọc từ Keychain `Claude Code-credentials` |
 | Session & trạng thái | `~/.claude/sessions/*.json` + kiểm tra PID còn sống (`kill -0`) |
 
 Không có dữ liệu nào rời máy bạn, ngoài chính request tới endpoint usage của Anthropic (đúng endpoint mà lệnh `/usage` của Claude Code dùng).

@@ -3,6 +3,26 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.6.0] - 2026-12-22
+
+### Added
+- Icon app, icon DMG; icon menu bar dạng vòng tròn theo % block 5h, cho biết rảnh / đang chạy / cần xác nhận.
+- Menu chuột phải trên menu bar và nút **Thoát** (trước đây app không có cách thoát).
+- Mốc tuần riêng theo model lấy từ mảng `limits` của usage API.
+
+### Changed
+- Danh sách và thông báo dùng **tên session** thay vì tên thư mục, nên nhiều session cùng thư mục không còn trùng tên.
+
+### Fixed
+- Bản build trước không khai báo deployment target nên không chạy được trên macOS cũ hơn máy build; giờ là universal (Apple Silicon + Intel), macOS 14+.
+- Đọc Keychain không còn chặn giao diện; hộp thoại Keychain có 60 giây.
+- Lỗi lấy usage hiện kèm tuổi của số liệu thay vì bị giấu; mốc đã qua giờ reset hiện 0%; tôn trọng `Retry-After`.
+- Panel giữ vị trí đã kéo, không nhảy về góc khi đổi màu/độ mờ hoặc ẩn rồi hiện lại.
+- PID bị dùng lại không còn bị nhận nhầm là session đang sống.
+- Launch at login hiện đúng trạng thái và lỗi thật.
+- Theo dõi thư mục sessions tự gắn lại khi thư mục được tạo sau hoặc bị thay.
+
+
 ## [2.5.0] - 2026-06-29
 
 ### Added

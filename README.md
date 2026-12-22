@@ -9,11 +9,11 @@ A lightweight native macOS menu-bar + always-on-top floating panel that shows yo
 ## Features
 
 - **Exact usage %** — reads the real `5-hour block` and `weekly` limits straight from Anthropic (`/api/oauth/usage`), not an estimate. Color-coded bars + reset countdown.
-- **Live sessions** — every running Claude Code process (any terminal: Terminal, iTerm, **Ghostty**, **PyCharm/VS Code integrated terminal**, tmux…), with state:
+- **Live sessions** — listed by session name, every running Claude Code process (any terminal: Terminal, iTerm, **Ghostty**, **PyCharm/VS Code integrated terminal**, tmux…), with state:
   - 🟢 **Running** · 🟠 **Waiting input** · 🔵 **In shell** · 🟣 **Needs confirm** (permission prompt) · ⚪ **Exited**
 - **Click to open the terminal** — click a session row (or its notification) to focus the exact terminal hosting it. On Terminal.app & iTerm2 it even jumps to the right tab (by tty); Ghostty / IDE terminals are brought to front.
 - **Smart notifications** — get pinged the moment a session **finishes** (`busy → idle`) *or* **stops to ask for confirmation** (`waiting`). Browse the web while you wait; it tells you when Claude needs you.
-- **Menu bar glance** — `● 22% · 8` shows 5h usage and live session count; shows `⏸N` when N sessions need confirmation.
+- **Menu bar glance** — a ring that fills with your 5h usage plus `22% · 8` (usage, live sessions). The center shows the state: hollow dot = idle, solid dot = running, pause bars = needs confirmation. Right-click for Refresh / Settings / Quit.
 - **Bilingual (EN / VI)** — UI and notifications follow the system language, or pick manually in Settings.
 - **Customizable** — language, accent color, font size, transparency, screen corner, always-on-top, sound, and **launch at login**.
 
@@ -21,7 +21,7 @@ A lightweight native macOS menu-bar + always-on-top floating panel that shows yo
 
 | Data | Source |
 |------|--------|
-| Usage % (5h / weekly / Opus) | `GET https://api.anthropic.com/api/oauth/usage` with the OAuth token from your macOS Keychain (`Claude Code-credentials`) |
+| Usage % (5h / weekly / weekly per model) | `GET https://api.anthropic.com/api/oauth/usage` with the OAuth token from your macOS Keychain (`Claude Code-credentials`) |
 | Sessions & state | `~/.claude/sessions/*.json` + live PID check |
 | Host terminal of a session | walk the parent-process tree from the Claude pid to the owning GUI app |
 
