@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 APP="ClaudeMonitor.app"
 BIN="$APP/Contents/MacOS/ClaudeMonitor"
-VERSION="2.6.0"
+VERSION="2.6.1"
 # Deployment target. Without an explicit -target, swiftc bakes in the *build
 # machine's* OS version, which locks the binary to that release and newer.
 DEPLOYMENT_TARGET="14.0"

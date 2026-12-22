@@ -3,6 +3,12 @@
 Tất cả thay đổi đáng chú ý của Claude Monitor được ghi ở đây.
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/), phiên bản theo [SemVer](https://semver.org/).
 
+## [2.6.1] - 2026-12-22
+
+### Changed
+- Tự hỏi usage API mỗi ~3 phút thay vì 1 phút, bấm làm mới cách nhau tối thiểu 30s, để đỡ bị 429. Thời điểm hỏi có độ lệch ngẫu nhiên để không trùng nhịp với app khác dùng cùng API.
+
+
 ## [2.6.0] - 2026-12-22
 
 ### Added

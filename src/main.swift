@@ -334,6 +334,8 @@ final class Store: ObservableObject {
     private var backoffUntil: Date?
     private var inFlight = false
     private var lastAttempt = Date.distantPast
+    private var lastSuccess = Date.distantPast
+    private var autoInterval: TimeInterval = 180
     private var tokenFailures = 0
 
     // Watcher: chỉ đụng trên scanQueue.
@@ -350,7 +352,7 @@ final class Store: ObservableObject {
         let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             self?.loadSessions()
             self?.tick += 1
-            if (self?.tick ?? 0) % 30 == 0 { self?.fetchUsage() } // usage mỗi ~60s
+            if (self?.tick ?? 0) % 8 == 0 { self?.fetchUsage() } // xét mỗi ~16s, thực gọi ~3 phút
         }
         RunLoop.main.add(t, forMode: .common)   // vẫn chạy khi đang mở menu / kéo slider
         timer = t
@@ -471,8 +473,12 @@ final class Store: ObservableObject {
         if manual { tokenFailures = 0 } else if tokenFailures >= 3 { return }
         // Backoff: đang bị rate-limit thì chờ tới hạn, kể cả khi user bấm
         if let until = backoffUntil, Date() < until { return }
-        // Không gọi chồng, và cách lần trước tối thiểu 10s
-        guard !inFlight, Date().timeIntervalSince(lastAttempt) >= 10 else { return }
+        // Không gọi chồng; cách lần trước tối thiểu 30s khi user bấm, 60s khi tự gọi
+        // (abs: đồng hồ bị chỉnh lùi cũng không kẹt)
+        guard !inFlight, abs(Date().timeIntervalSince(lastAttempt)) >= (manual ? 30 : 60) else { return }
+        // Lấy được số rồi thì ~3 phút sau mới tự hỏi lại (tránh 429). Độ lệch ngẫu nhiên để
+        // không khoá nhịp với app khác cùng hỏi API này (hỏi sát nhau thì app sau luôn bị 429).
+        if !manual, abs(Date().timeIntervalSince(lastSuccess)) < autoInterval { return }
         inFlight = true
         guard let tok = accessToken() else {
             tokenFailures += 1
@@ -509,7 +515,7 @@ final class Store: ObservableObject {
             backoffStep = min(backoffStep + 1, 5)
             let backoff = min(Double(1 << (backoffStep - 1)), 10) * 60
             let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 0
-            let wait = min(max(backoff, retryAfter), 3600)
+            let wait = min(max(backoff, retryAfter), 3600) + .random(in: 5...45)
             backoffUntil = Date().addingTimeInterval(wait)
             let mins = Int((wait / 60).rounded(.up))
             softError(L("Rate limited (429) — retrying in \(mins)′",
@@ -520,7 +526,8 @@ final class Store: ObservableObject {
                         "Lỗi máy chủ usage (HTTP \(http.statusCode))")); return
         }
         // thành công → reset backoff
-        backoffStep = 0; backoffUntil = nil
+        backoffStep = 0; backoffUntil = nil; lastSuccess = Date()
+        autoInterval = .random(in: 170...230)
         publish(parseUsage(data))
     }
 
